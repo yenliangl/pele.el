@@ -127,6 +127,14 @@ Enable `pele-markdown-mode` in a Markdown buffer, or add hooks:
 
 This works with `markdown-mode`, `gfm-mode` and `markdown-ts-mode`. Both backtick and tilde fences are supported, with `mermaid` or `pele` as the language. The Markdown major mode continues to handle editing and fenced-code highlighting.
 
+To fold Mermaid source while reading, enable the optional setting:
+
+```elisp
+(setq pele-markdown-hide-source t) ; default: nil
+```
+
+A `▸ Mermaid` anchor replaces the opening fence while folded. Moving onto it expands the source; leaving the block folds it again while keeping the live preview. A selection or another window's point inside the block also keeps it expanded, and searching reveals matching source. Blocks without a successful preview, unclosed blocks and render errors keep the source visible. Folding changes only display, leaving the file and undo history intact.
+
 With point inside a Mermaid fence, `pele-preview` and `pele-export` also work without enabling live previews. Try [examples/gallery.md](examples/gallery.md).
 
 ## Appearance and render options

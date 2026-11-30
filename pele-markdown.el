@@ -17,6 +17,19 @@
 
 (require 'pele)
 
+(defcustom pele-markdown-hide-source nil
+  "Fold Mermaid source outside the active block when non-nil.
+An anchor replaces the opening fence as a keyboard entry point.  Only closed
+blocks with a successful preview are folded.  Point in another window or
+an active region covering the block keeps its source visible."
+  :type 'boolean :group 'pele)
+
+(defvar-local pele-markdown--hide-source-active nil
+  "Whether source hiding was enabled at the last visibility update.")
+
+(defconst pele-markdown--source-label
+  (propertize "▸ Mermaid" 'face 'shadow 'cursor t))
+
 (declare-function treesit-buffer-root-node "treesit" (&optional language))
 (declare-function treesit-query-capture "treesit" (node query &optional beg end node-only))
 (declare-function treesit-node-child-count "treesit" (node &optional named))
@@ -65,7 +78,7 @@
                      (body-end (if closed (match-beginning 0) (point-max)))
                      (end (if closed (progn (forward-line 1) (point)) (point-max))))
                 (when (pele-markdown--language-p info)
-                  (push (list :begin begin :end end
+                  (push (list :begin begin :end end :closed (and closed t)
                               :source (pele-markdown--unindent
                                        (buffer-substring-no-properties body body-end) indent))
                         blocks))
@@ -122,10 +135,10 @@
                         (format "\\(?:\\`\\|\n\\)\\( \\{0,3\\}%c\\{%d,\\}[ \t]*\\)\\'"
                                 (aref fence 0) (length fence))
                         source))
-              (setq source (substring source 0 (match-beginning 1))))
+              (setq source (substring source 0 (match-beginning 1)) fences 2))
             (push (list :begin (save-excursion
                                  (goto-char (treesit-node-start node)) (line-beginning-position))
-                        :end (treesit-node-end node) :source source)
+                        :end (treesit-node-end node) :source source :closed (= fences 2))
                   blocks)))))
     (nreverse blocks)))
 
@@ -147,6 +160,72 @@
                                     (pele-markdown--blocks))))
           (plist-get block :source))))))
 
+(defun pele-markdown--reveal-source (source)
+  "Reveal SOURCE's overlay, including during incremental search."
+  (overlay-put source 'invisible nil))
+
+(defun pele-markdown--display-source (preview)
+  "Update source folding for PREVIEW without parsing or rendering."
+  (let ((source (overlay-get preview 'pele-source-overlay))
+        (anchor (overlay-get preview 'pele-source-anchor)))
+    (if (not (and pele-markdown-hide-source (overlay-get preview 'pele-closed)
+                  (overlay-get preview 'pele-result)
+                  (not (overlay-get preview 'pele-error))))
+        (when source (pele--inline-delete-source preview))
+      (save-restriction
+        (widen)
+        (setq pele-markdown--hide-source-active t)
+        (let* ((begin (marker-position (overlay-get preview 'pele-begin)))
+               (end (overlay-start preview))
+               (last (if (eq (char-before end) ?\n) (1- end) end))
+               (inside (lambda (position) (<= begin position last)))
+               (active
+                (or (and (not (and (= (point) end)
+                                   (or (eq preview pele--inline-focus)
+                                       (eq preview pele--inline-below))))
+                         (funcall inside (point)))
+                    (seq-some (lambda (window)
+                                (and (not (eq window (selected-window)))
+                                     (funcall inside (window-point window))))
+                              (get-buffer-window-list (current-buffer) nil t))
+                    (and (region-active-p)
+                         (< (region-beginning) end) (> (region-end) begin))))
+               (start (save-excursion (goto-char begin) (line-end-position))))
+          (when (or source (not active))
+            (unless source
+              (setq source (make-overlay start last))
+              (overlay-put source 'isearch-open-invisible #'pele-markdown--reveal-source)
+              (overlay-put preview 'pele-source-overlay source)
+              ;; t already hides every invisibility category; preserve that policy.
+              (unless (eq buffer-invisibility-spec t)
+                (add-to-list 'buffer-invisibility-spec 'pele-markdown-source)))
+            (unless anchor
+              (setq anchor (make-overlay begin start))
+              (overlay-put anchor 'help-echo "Move point here to edit Mermaid source")
+              (overlay-put preview 'pele-source-anchor anchor))
+            (unless (and (= (overlay-start anchor) begin) (= (overlay-end anchor) start))
+              (move-overlay anchor begin start))
+            (unless (and (= (overlay-start source) start) (= (overlay-end source) last))
+              (move-overlay source start last))
+            (overlay-put source 'invisible (unless active 'pele-markdown-source))
+            (overlay-put anchor 'display (unless active pele-markdown--source-label))))))))
+
+(defun pele-markdown--update-source-visibility ()
+  "Update folds from existing preview bounds after moving point."
+  (when (or pele-markdown-hide-source pele-markdown--hide-source-active)
+    (dolist (preview pele--inline-overlays)
+      (pele-markdown--display-source preview))
+    (setq pele-markdown--hide-source-active pele-markdown-hide-source)))
+
+(defun pele-markdown--stop-hiding ()
+  "Remove Markdown's source visibility hooks and invisibility category."
+  (remove-hook 'pele--inline-display-functions #'pele-markdown--display-source t)
+  (remove-hook 'post-command-hook #'pele-markdown--update-source-visibility t)
+  (remove-hook 'isearch-update-post-hook #'pele-markdown--update-source-visibility t)
+  (when (consp buffer-invisibility-spec)
+    (setq buffer-invisibility-spec (remq 'pele-markdown-source buffer-invisibility-spec)))
+  (setq pele-markdown--hide-source-active nil))
+
 ;;;###autoload
 (define-minor-mode pele-markdown-mode
   "Show live SVG previews below Mermaid fenced code blocks.
@@ -162,12 +241,18 @@ Previews are overlays and do not modify the Markdown file."
         (condition-case err
             (progn
               (when (called-interactively-p 'interactive) (pele--ensure-module t))
-              (pele--inline-enable #'pele-markdown--blocks))
+              (pele--inline-enable #'pele-markdown--blocks)
+              (add-hook 'pele--inline-display-functions #'pele-markdown--display-source nil t)
+              (add-hook 'post-command-hook #'pele-markdown--update-source-visibility nil t)
+              (add-hook 'isearch-update-post-hook #'pele-markdown--update-source-visibility nil t)
+              (pele-markdown--update-source-visibility))
           (error
+           (pele-markdown--stop-hiding)
            (pele--inline-disable)
            (setq pele-markdown-mode nil)
            (signal (car err) (cdr err)))))
     (when (eq pele--inline-blocks-function #'pele-markdown--blocks)
+      (pele-markdown--stop-hiding)
       (pele--inline-disable))))
 
 (provide 'pele-markdown)

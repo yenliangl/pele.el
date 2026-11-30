@@ -542,6 +542,8 @@ Default to the available window size.  Preserve aspect ratio; never enlarge."
 (defvar-local pele--inline-below nil)
 (defvar-local pele--inline-focus-exit nil)
 (defvar-local pele--inline-wheel nil)
+(defvar-local pele--inline-display-functions nil
+  "Functions called with a preview overlay after its display is updated.")
 (defvar pele--inline-moving nil)
 (defvar-local pele--org-results nil
   "Babel result regions, keyed by the text modification tick and keyword.
@@ -591,7 +593,8 @@ or virtual cursor changes."
           ;; Focus moves it onto the image without adding any buffer characters.
           (overlay-put overlay 'after-string
                        (propertize text 'line-prefix "" 'wrap-prefix ""))
-          (overlay-put overlay 'pele-display-state (list image focused below)))))))
+          (overlay-put overlay 'pele-display-state (list image focused below))))))
+  (run-hook-with-args 'pele--inline-display-functions overlay))
 
 (defun pele--inline-unfocus ()
   "Leave the focused preview and remove its temporary keymap."
@@ -741,12 +744,20 @@ motion, and leave counts, selections, operators and programmatic calls alone."
       (setq pele--inline-below nil)
       (pele--inline-display overlay))))
 
+(defun pele--inline-delete-source (preview)
+  "Remove PREVIEW's source folding overlays."
+  (dolist (property '(pele-source-overlay pele-source-anchor))
+    (when-let* ((overlay (overlay-get preview property)))
+      (delete-overlay overlay)
+      (overlay-put preview property nil))))
+
 (defun pele--inline-delete (overlay)
   "Remove OVERLAY and cancel its pending rendering."
   (when (eq overlay pele--inline-focus) (pele--inline-unfocus))
   (when (eq overlay pele--inline-below) (setq pele--inline-below nil))
   (when-let* ((id (overlay-get overlay 'pele-request))) (pele-cancel id))
   (when-let* ((marker (overlay-get overlay 'pele-begin))) (set-marker marker nil))
+  (pele--inline-delete-source overlay)
   (delete-overlay overlay))
 
 (defun pele--inline-update (overlay source options options-key)
@@ -765,17 +776,18 @@ motion, and leave counts, selections, operators and programmatic calls alone."
                      (equal key (overlay-get overlay 'pele-key)))
             (with-current-buffer buffer
               (overlay-put overlay 'pele-request nil)
+              (overlay-put overlay 'pele-error (not (plist-get result :ok)))
               (if (plist-get result :ok)
                   (progn
                     (overlay-put overlay 'pele-result result)
                     (overlay-put overlay 'pele-size nil)
-                    (overlay-put overlay 'help-echo "Mermaid preview")
-                    (pele--inline-display overlay))
+                    (overlay-put overlay 'help-echo "Mermaid preview"))
                 (let ((message (plist-get (plist-get result :error) :message)))
                   (overlay-put overlay 'help-echo message)
                   (unless (overlay-get overlay 'pele-result)
                     (overlay-put overlay 'after-string
-                                 (propertize (concat "\n" message "\n") 'face 'error))))))))
+                                 (propertize (concat "\n" message "\n") 'face 'error)))))
+              (pele--inline-display overlay))))
         options)))))
 
 (defun pele--inline-refresh ()
@@ -809,6 +821,7 @@ motion, and leave counts, selections, operators and programmatic calls alone."
                   (unless (overlay-get overlay 'pele-begin)
                     (overlay-put overlay 'pele-begin (copy-marker begin)))
                   (move-overlay overlay end end)
+                  (overlay-put overlay 'pele-closed (plist-get block :closed))
                   (pele--inline-update overlay (plist-get block :source)
                                        options options-key)
                   (pele--inline-display overlay width height)))
@@ -985,7 +998,9 @@ and files.  Previews are overlays and do not modify the Org file."
   (dolist (buffer (buffer-list))
     (with-current-buffer buffer
       (when pele--inline-blocks-function
-        (pele--inline-disable)
+        (if (bound-and-true-p pele-markdown-mode)
+            (pele-markdown-mode -1)
+          (pele--inline-disable))
         (setq pele-org-mode nil)
         (when (boundp 'pele-markdown-mode) (setq pele-markdown-mode nil)))))
   (dolist (entry pele--inline-motions)
