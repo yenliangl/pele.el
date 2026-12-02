@@ -20,9 +20,7 @@
              (skip-unless (pele-markdown-test--available-p ',mode))
              (with-temp-buffer
                (funcall #',mode)
-               (unwind-protect
-                   (progn ,@body)
-                 (when (bound-and-true-p pele-markdown-mode) (pele-markdown-mode -1))))))
+               ,@body)))
         '(markdown-mode markdown-ts-mode))))
 
 (defun pele-markdown-test--wait ()
@@ -278,15 +276,12 @@
   (with-temp-buffer
     (org-mode)
     (insert "#+begin_src mermaid\ninfo\n#+end_src\n")
-    (unwind-protect
-        (progn
-          (pele-org-mode 1) (pele-markdown-test--wait)
-          (let ((overlay (car pele--inline-overlays)))
-            (pele-markdown-mode -1)
-            (should pele-org-mode)
-            (should (overlay-buffer overlay))
-            (should (eq pele--inline-blocks-function #'pele--org-blocks))))
-      (pele-org-mode -1))))
+    (pele-org-mode 1) (pele-markdown-test--wait)
+    (let ((overlay (car pele--inline-overlays)))
+      (pele-markdown-mode -1)
+      (should pele-org-mode)
+      (should (overlay-buffer overlay))
+      (should (eq pele--inline-blocks-function #'pele--org-blocks)))))
 
 (ert-deftest pele-markdown-treesit-strips-quote-and-list-prefixes ()
   (skip-unless (pele-markdown-test--available-p 'markdown-ts-mode))
@@ -312,10 +307,8 @@
   (with-temp-buffer
     (gfm-mode)
     (insert "```mermaid\ninfo\n```\n")
-    (unwind-protect
-        (progn (pele-markdown-mode 1) (pele-markdown-test--wait)
-               (should (overlay-get (car pele--inline-overlays) 'pele-result)))
-      (pele-markdown-mode -1))))
+    (pele-markdown-mode 1) (pele-markdown-test--wait)
+    (should (overlay-get (car pele--inline-overlays) 'pele-result))))
 
 (ert-deftest pele-markdown-killing-buffer-cancels-pending-work ()
   (dolist (mode '(markdown-mode markdown-ts-mode))

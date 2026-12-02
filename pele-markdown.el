@@ -193,16 +193,15 @@ an active region covering the block keeps its source visible."
                (start (save-excursion (goto-char begin) (line-end-position))))
           (when (or source (not active))
             (unless source
-              (setq source (make-overlay start last))
+              (setq source (make-overlay start last)
+                    anchor (make-overlay begin start))
               (overlay-put source 'isearch-open-invisible #'pele-markdown--reveal-source)
               (overlay-put preview 'pele-source-overlay source)
+              (overlay-put anchor 'help-echo "Move point here to edit Mermaid source")
+              (overlay-put preview 'pele-source-anchor anchor)
               ;; t already hides every invisibility category; preserve that policy.
               (unless (eq buffer-invisibility-spec t)
                 (add-to-list 'buffer-invisibility-spec 'pele-markdown-source)))
-            (unless anchor
-              (setq anchor (make-overlay begin start))
-              (overlay-put anchor 'help-echo "Move point here to edit Mermaid source")
-              (overlay-put preview 'pele-source-anchor anchor))
             (unless (and (= (overlay-start anchor) begin) (= (overlay-end anchor) start))
               (move-overlay anchor begin start))
             (unless (and (= (overlay-start source) start) (= (overlay-end source) last))

@@ -19,7 +19,7 @@ pele-mode.el + pele-font-lock.el       source editing and highlighting
                 SVG result           Emacs image, file or Babel (ob-pele.el)
 ```
 
-Only the Emacs thread calls the Emacs module API. A completion pipe wakes Emacs; a timer provides fallback delivery while requests are pending. Elisp submits at most eight jobs at once to the bounded native queue. Cancellation, deadlines and shutdown share this single request path. No polling runs when there is no pending work.
+Only the Emacs thread calls the Emacs module API. A completion pipe wakes Emacs when native results are ready; there is no periodic polling. Cache hits and submission errors use a one-shot timer to preserve asynchronous callbacks. Elisp submits at most eight jobs at once to the bounded native queue. Cancellation, deadlines and shutdown share this single request path.
 
 Org and Markdown share one inline preview lifecycle: block collectors return `:begin`, `:end` and `:source` plists; the common layer owns overlays, idle refreshes and cancellation. The legacy Markdown collector scans fence boundaries and uses `markdown-mode` syntax properties to exclude comments and indented code; this also handles long backtick fences that older versions do not recognize. The Tree-sitter collector uses the existing `markdown-ts-mode` Markdown tree. Neither creates a Mermaid parser or adds a Tree-sitter requirement to other modes.
 

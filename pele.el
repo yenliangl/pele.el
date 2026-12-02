@@ -112,7 +112,6 @@ An alist uses string keys such as \"--pele-bg\" and CSS color values."
 (defvar pele--waiting nil)
 (defvar pele--in-flight 0)
 (defvar pele--channel nil)
-(defvar pele--poll-timer nil)
 (defvar pele--delivery-timer nil)
 (defvar pele--cache (make-hash-table :test #'equal))
 (defvar pele--cache-order nil)
@@ -265,6 +264,15 @@ An alist uses string keys such as \"--pele-bg\" and CSS color values."
           (funcall (pele--request-callback request) result)
         (error (message "Pele callback: %s" (error-message-string error)))))))
 
+(defun pele--enqueue-result (id result)
+  "Defer delivery of cached RESULT or a submission error for ID."
+  (push (cons id result) pele--ready)
+  (unless pele--delivery-timer
+    (setq pele--delivery-timer
+          (run-at-time 0 nil (lambda ()
+                              (setq pele--delivery-timer nil)
+                              (pele--drain))))))
+
 (defun pele--dispatch ()
   "Feed a bounded number of requests to the worker."
   (while (and pele--waiting (< pele--in-flight 8))
@@ -279,15 +287,14 @@ An alist uses string keys such as \"--pele-bg\" and CSS color values."
                 (setf (pele--request-state request) 'native)
                 (cl-incf pele--in-flight))
             (error
-             (push (cons id (list :ok nil :error
-                                 (list :code "engine" :message (error-message-string error))))
-                   pele--ready))))))))
+             (pele--enqueue-result
+              id (list :ok nil :error
+                       (list :code "engine" :message (error-message-string error)))))))))))
 
-(defun pele--stop-timers ()
-  "Cancel the request polling and ready-result delivery timers."
-  (when pele--poll-timer (cancel-timer pele--poll-timer))
+(defun pele--cancel-delivery ()
+  "Cancel deferred delivery of ready results."
   (when pele--delivery-timer (cancel-timer pele--delivery-timer))
-  (setq pele--poll-timer nil pele--delivery-timer nil))
+  (setq pele--delivery-timer nil))
 
 (defun pele--drain ()
   "Collect completed renderings without waiting for the worker."
@@ -305,7 +312,7 @@ An alist uses string keys such as \"--pele-bg\" and CSS color values."
                          (json-parse-string (cadr entry) :object-type 'plist
                                             :array-type 'list :false-object nil :null-object nil))))))
   (pele--dispatch)
-  (when (= 0 (hash-table-count pele--pending)) (pele--stop-timers)))
+  (when (= 0 (hash-table-count pele--pending)) (pele--cancel-delivery)))
 
 ;;;###autoload
 (defun pele-render-async (source callback &optional options)
@@ -332,20 +339,11 @@ object represented as an alist or hash table).  The renderer is offline."
                                    :fixed-time (and (plist-get options :now) t))
              pele--pending)
     (condition-case error
-        (if cached (push (cons id cached) pele--ready)
+        (if cached (pele--enqueue-result id cached)
           (pele--ensure-module)
           (setq pele--waiting (nconc pele--waiting (list (list id source json timeout))))
           (pele--dispatch))
       (error (remhash id pele--pending) (signal (car error) (cdr error))))
-    ;; Cached results are already ready.  Deliver on the next event-loop turn
-    ;; instead of waiting for a native-worker polling interval.
-    (when (and pele--ready (not pele--delivery-timer))
-      (setq pele--delivery-timer
-            (run-at-time 0 nil (lambda ()
-                                (setq pele--delivery-timer nil)
-                                (pele--drain)))))
-    (unless (or cached pele--poll-timer)
-      (setq pele--poll-timer (run-at-time 0.01 0.02 #'pele--drain)))
     id))
 
 ;;;###autoload
@@ -353,7 +351,7 @@ object represented as an alist or hash table).  The renderer is offline."
   "Cancel request ID.  Its callback will not be called."
   (when-let* ((request (gethash id pele--pending)))
     (setf (pele--request-callback request) nil)
-    (when (and (eq (pele--request-state request) 'native) (featurep 'pele-native))
+    (when (eq (pele--request-state request) 'native)
       (pele--native-cancel id))))
 
 ;;;###autoload
@@ -381,7 +379,7 @@ Interactive previews use the asynchronous API instead."
 (defun pele-shutdown ()
   "Cancel pending requests and release the native JavaScript runtime."
   (interactive)
-  (pele--stop-timers)
+  (pele--cancel-delivery)
   (setq pele--ready nil pele--waiting nil pele--in-flight 0)
   (clrhash pele--pending)
   (when (featurep 'pele-native) (pele--native-shutdown))
@@ -762,8 +760,7 @@ motion, and leave counts, selections, operators and programmatic calls alone."
 
 (defun pele--inline-update (overlay source options options-key)
   "Update OVERLAY for SOURCE and OPTIONS, encoded once as OPTIONS-KEY."
-  (let ((key (cons source options-key))
-        (buffer (current-buffer)))
+  (let ((key (cons source options-key)))
     (unless (equal key (overlay-get overlay 'pele-key))
       (when-let* ((id (overlay-get overlay 'pele-request))) (pele-cancel id))
       (overlay-put overlay 'pele-key key)
@@ -772,8 +769,7 @@ motion, and leave counts, selections, operators and programmatic calls alone."
        (pele-render-async
         source
         (lambda (result)
-          (when (and (buffer-live-p buffer) (overlay-buffer overlay)
-                     (equal key (overlay-get overlay 'pele-key)))
+          (when-let* ((buffer (overlay-buffer overlay)))
             (with-current-buffer buffer
               (overlay-put overlay 'pele-request nil)
               (overlay-put overlay 'pele-error (not (plist-get result :ok)))
@@ -1001,8 +997,7 @@ and files.  Previews are overlays and do not modify the Org file."
         (if (bound-and-true-p pele-markdown-mode)
             (pele-markdown-mode -1)
           (pele--inline-disable))
-        (setq pele-org-mode nil)
-        (when (boundp 'pele-markdown-mode) (setq pele-markdown-mode nil)))))
+        (setq pele-org-mode nil))))
   (dolist (entry pele--inline-motions)
     (advice-remove (car entry) 'pele-inline-motion))
   (advice-remove 'evil-adjust-cursor 'pele-inline-cursor)

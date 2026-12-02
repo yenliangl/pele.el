@@ -33,17 +33,13 @@
          (insert (if (derived-mode-p 'org-mode)
                      "* Heading\n#+begin_src mermaid\ninfo\n#+end_src"
                    "# Heading\n```mermaid\ninfo\n```") ,tail)
-         (let ((pele-inline-test--source (current-buffer))
-               (pele-inline-test--renders 0)
+         (let ((pele-inline-test--renders 0)
                (scroll-preserve-screen-position 'always))
            (cl-letf (((symbol-function 'pele-render-async) #'pele-inline-test--render))
-             (unwind-protect
-                 (progn
-                   (if (derived-mode-p 'org-mode) (pele-org-mode 1)
-                     (pele-markdown-mode 1))
-                   (redisplay t)
-                   ,@body)
-               (with-current-buffer pele-inline-test--source (pele--inline-disable)))))))))
+             (if (derived-mode-p 'org-mode) (pele-org-mode 1)
+               (pele-markdown-mode 1))
+             (redisplay t)
+             ,@body))))))
 
 (defun pele-inline-test--key (key &optional prefix)
   "Run KEY through command hooks and keymaps, then update the display."
