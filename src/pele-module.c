@@ -3,7 +3,9 @@
 #include <quickjs.h>
 #include <fcntl.h>
 #include <pthread.h>
+#ifndef _WIN32
 #include <signal.h>
+#endif
 #include <stdatomic.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -22,6 +24,10 @@
 #include <CoreText/CoreText.h>
 #endif
 #include "bundles.h"
+#ifdef _WIN32
+#include <winsock2.h>
+#include <windows.h>
+#endif
 
 #define EXPORT __attribute__((visibility("default")))
 #define MEMORY_LIMIT (128u * 1024u * 1024u)
@@ -283,10 +289,12 @@ static void complete(job *item, char *json) {
 
 static void *worker(void *unused) {
     (void)unused;
+#ifndef _WIN32
     sigset_t signals;
     sigemptyset(&signals);
     sigaddset(&signals, SIGPIPE);
     pthread_sigmask(SIG_BLOCK, &signals, NULL);
+#endif
     JSRuntime *runtime = JS_NewRuntime();
     JSContext *context = NULL;
 #ifdef PELE_USE_PANGO
@@ -486,11 +494,16 @@ static emacs_value set_channel(emacs_env *env, ptrdiff_t nargs, emacs_value *arg
     int fd = env->open_channel(env, args[0]);
     if (pending_exit(env)) return env->intern(env, "nil");
     if (fd < 0) return signal_error(env, "Could not open the Pele completion channel");
+#ifdef _WIN32
+    u_long mode = 1; // 1 to enable non-blocking, 0 to disable
+    ioctlsocket(fd, FIONBIO, &mode);
+#else
     int flags = fcntl(fd, F_GETFL);
     if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0) {
         close(fd);
         return signal_error(env, "Could not configure the Pele completion channel");
     }
+#endif    
     pthread_mutex_lock(&engine.mutex);
     if (engine.notify_fd >= 0) close(engine.notify_fd);
     engine.notify_fd = fd;

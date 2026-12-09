@@ -6,6 +6,7 @@ MODULE_SUFFIX := $(shell $(EMACS) -Q --batch --eval '(princ (or module-file-suff
 EMACS_INCLUDE ?= $(shell $(EMACS) -Q --batch --eval '(princ (file-name-directory (or (locate-file "emacs-module.h" (list (expand-file-name "../include" invocation-directory) (expand-file-name "../../../include" invocation-directory) "/opt/homebrew/include" "/usr/local/include" "/usr/include")) "./emacs-module.h")))')
 MODULE := pele-native$(MODULE_SUFFIX)
 UNAME_S := $(shell uname -s)
+UNAME_O := $(shell uname -o)
 PANGO_PACKAGES := pangocairo
 ifeq ($(UNAME_S),Linux)
 PANGO_PACKAGES += pangofc fontconfig
@@ -25,7 +26,8 @@ endif
 endif
 CPPFLAGS += -D_GNU_SOURCE -DCONFIG_VERSION='"2026-06-04"' -isystem vendor/quickjs -Ibuild -I$(EMACS_INCLUDE)
 CFLAGS ?= -O2 -g
-CFLAGS += -std=gnu11 -fPIC -fvisibility=hidden -pthread
+# CFLAGS += -std=gnu11 -fPIC -fvisibility=hidden -pthread
+CFLAGS += -fPIC -fvisibility=hidden -pthread
 CORE := quickjs dtoa libregexp libunicode cutils
 OBJECTS := $(addprefix build/,$(addsuffix .o,$(CORE))) build/pele-module.o
 ifeq ($(FONT_BACKEND),pango)
@@ -50,6 +52,10 @@ ifeq ($(UNAME_S),Darwin)
 SHARED_FLAGS := -dynamiclib
 else
 SHARED_FLAGS := -shared
+endif
+
+ifeq ($(UNAME_O),Msys)
+LDLIBS += -lws2_32
 endif
 
 .PHONY: all test test-lisp test-renderer test-corpus check compile clean package
